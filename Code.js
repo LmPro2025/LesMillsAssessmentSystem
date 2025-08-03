@@ -51,35 +51,33 @@ const PROGRAM_CONFIG = {
 const HEADER_MAP = {
   'Choreography Scale [Choreography Grade]': 'Choreography Grade',
   'Choreography Comments': 'Choreography Comments',
+  'Choreography  Comments': 'Choreography Comments', // Handle double space
   'Technique Scale [Technique Grade]': 'Technique Grade',
   'Technique Comments': 'Technique Comments',
   'Coaching Scale [Coaching Grade]': 'Coaching Grade',
   'Coaching Comments': 'Coaching Comments',
+  'Coaching  Comments': 'Coaching Comments', // Handle double space
   'Connection Scale [Connection Grade]': 'Connection Grade',
   'Connection Comments': 'Connection Comments',
   'Performance Scale [Performance Grade]': 'Performance Grade',
   'Performance Comments': 'Performance Comments',
-  '[Outcome]': 'Outcome'
+  'Performance  Comments': 'Performance Comments', // Handle double space
+  '[Outcome]': 'Outcome',
+  ' [Outcome]': 'Outcome', // Handle space before bracket
+  'Email address': 'Email Address',
+  'דרג את המדריך על פי הסולם המפורט מטה [דירוג מדריך]': 'Rank'
 };
 
 // ====================================================================
 // UTILITY FUNCTIONS
 // ====================================================================
 
-function trackPerformance(functionName, startTime) {
-  const duration = Date.now() - startTime;
-  console.log(`⏱️ ${functionName} completed in ${duration}ms`);
-  if (duration > 5000) {
-    console.warn(`⚠️ Performance warning: ${functionName} took ${duration}ms`);
-  }
-}
 
 // ====================================================================
 // SECTION 2: WEBHOOK HANDLER (for AppSheet)
 // ====================================================================
 
 function doPost(e) {
-  const startTime = Date.now();
   try {
     const data = JSON.parse(e.postData.contents);
     const { firstName, sureName, id: instructorId, trainerNames, TrainersEmailList, FormID: formId } = data;
@@ -126,15 +124,12 @@ function doPost(e) {
       }
     }
 
-    trackPerformance('doPost', startTime);
-
     return ContentService.createTextOutput(JSON.stringify({
       success: true, message: "Prefilled forms sent successfully", instructorName: fullName, formUrl: prefilledUrl, emailResults
     })).setMimeType(ContentService.MimeType.JSON);
 
   } catch (error) {
     Logger.log("Error in doPost: " + error.toString());
-    trackPerformance('doPost (with error)', startTime);
     return ContentService.createTextOutput(JSON.stringify({
       success: false, error: error.toString(), receivedData: e.postData ? e.postData.contents : "No data received"
     })).setMimeType(ContentService.MimeType.JSON);
@@ -213,27 +208,6 @@ function sendPrefilledFormEmail(email, instructorName, formUrl, trainerName) {
 // SECTION 3: TRIGGERS & CORE PROCESSING (onFormSubmit, onEdit)
 // ====================================================================
 
-function setupTriggers() {
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    ScriptApp.getProjectTriggers().forEach(trigger => ScriptApp.deleteTrigger(trigger));
-
-    ScriptApp.newTrigger('onFormSubmitHandler')
-      .forSpreadsheet(ss)
-      .onFormSubmit()
-      .create();
-
-    ScriptApp.newTrigger('onEditHandler')
-      .forSpreadsheet(ss)
-      .onEdit()
-      .create();
-
-    console.log('✅ Triggers for onFormSubmit and onEdit have been set up successfully.');
-  } catch (error) {
-    console.error('Error in setupTriggers:', error.toString());
-    throw error;
-  }
-}
 
 function waitForResponseId(sheet, row) {
   try {
@@ -265,8 +239,12 @@ function waitForResponseId(sheet, row) {
   }
 }
 
+// Legacy function name for existing triggers
+function onFormSubmit(e) {
+  onFormSubmitHandler(e);
+}
+
 function onFormSubmitHandler(e) {
-  const startTime = Date.now();
   try {
     if (!e || !e.range) return;
     const sheet = e.range.getSheet();
@@ -280,14 +258,11 @@ function onFormSubmitHandler(e) {
       const isReady = waitForResponseId(sheet, rowNumber);
       if (!isReady) {
         console.log("Process halted because Response_ID was not found in time.");
-        trackPerformance('onFormSubmitHandler (halted)', startTime);
         return;
       }
 
       const updatedRange = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn());
-      const assessmentRow = processSingleRow(updatedRange);
-
-      validateAllAssessmentRows();
+      processSingleRow(updatedRange);
 
       try {
         console.log('Attempting to send PDF summary for new submission...');
@@ -296,33 +271,21 @@ function onFormSubmitHandler(e) {
         const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
         const updatedValues = updatedRange.getValues()[0]; 
         headers.forEach((header, i) => {
-          namedValues[normalizeHeader(header)] = [updatedValues[i]];
+          const normalizedHeader = header ? (HEADER_MAP[String(header).trim()] || String(header).trim()) : '';
+          namedValues[normalizedHeader] = [updatedValues[i]];
         });
 
-        let rejectsString = '';
-        if (assessmentRow) {
-          const assessmentSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('ASSESSMENT');
-          const assessmentHeaders = assessmentSheet.getRange(1, 1, 1, assessmentSheet.getLastColumn()).getValues()[0];
-          const rejectsColIndex = assessmentHeaders.indexOf('rejects');
-          if (rejectsColIndex !== -1) {
-            rejectsString = assessmentSheet.getRange(assessmentRow, rejectsColIndex + 1).getValue();
-          }
-        }
-        
-        sendPdfSummaryToManager({ namedValues }, sheetName, false, rejectsString);
+        sendPdfSummaryToManager({ namedValues }, sheetName, false);
       } catch (pdfError) {
         console.error(`Failed to send PDF summary. Error: ${pdfError.toString()}`);
       }
     }
-    trackPerformance('onFormSubmitHandler', startTime);
   } catch (error) {
     console.error(`Error in onFormSubmitHandler trigger: ${error.stack}`);
-    trackPerformance('onFormSubmitHandler (with error)', startTime);
   }
 }
 
 function onEditHandler(e) {
-  const startTime = Date.now();
   try {
     if (!e || !e.range) return;
     const sheet = e.range.getSheet();
@@ -332,8 +295,7 @@ function onEditHandler(e) {
     if (validPrograms.includes(sheetName)) {
       console.log(`✏️ Edit detected in ${sheetName}. Processing...`);
 
-      const assessmentRow = processSingleRow(e.range);
-      validateAllAssessmentRows();
+      processSingleRow(e.range);
 
       try {
         const editedRow = e.range.getRow();
@@ -344,36 +306,22 @@ function onEditHandler(e) {
 
           const namedValues = {};
           headers.forEach((header, i) => {
-            namedValues[normalizeHeader(header)] = [rowData[i]];
+            const normalizedHeader = header ? (HEADER_MAP[String(header).trim()] || String(header).trim()) : '';
+            namedValues[normalizedHeader] = [rowData[i]];
           });
 
           if (!namedValues['Timestamp']) {
             namedValues['Timestamp'] = [new Date()];
           }
-          
-          let rejectsString = '';
-          if (assessmentRow) {
-            const assessmentSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('ASSESSMENT');
-            const assessmentHeaders = assessmentSheet.getRange(1, 1, 1, assessmentSheet.getLastColumn()).getValues()[0];
-            const rejectsColIndex = assessmentHeaders.indexOf('rejects');
-            if (rejectsColIndex !== -1) {
-              rejectsString = assessmentSheet.getRange(assessmentRow, rejectsColIndex + 1).getValue();
-            }
-          }
 
-          sendPdfSummaryToManager({ namedValues }, sheetName, true, rejectsString);
+          sendPdfSummaryToManager({ namedValues }, sheetName, true);
         }
       } catch (pdfError) {
         console.error(`Failed to send updated PDF summary on edit. Error: ${pdfError.toString()}`);
       }
-    } else if (sheetName === 'ASSESSMENT') {
-      console.log(`✏️ Edit detected in central ASSESSMENT table. Re-validating...`);
-      validateAllAssessmentRows();
     }
-    trackPerformance('onEditHandler', startTime);
   } catch (error) {
     console.error('Error in onEditHandler trigger:', error.stack);
-    trackPerformance('onEditHandler (with error)', startTime);
   }
 }
 
@@ -383,7 +331,6 @@ function onEditHandler(e) {
 // ====================================================================
 
 function processSingleRow(range) {
-  const startTime = Date.now();
   try {
     const sheet = range.getSheet();
     const programName = sheet.getName();
@@ -409,17 +356,14 @@ function processSingleRow(range) {
       const targetRow = existingIds[recordId];
       mergedSheet.getRange(targetRow, 1, 1, standardRow.length).setValues([standardRow]);
       console.log(`✅ Efficiently updated record ${recordId} in ASSESSMENT sheet.`);
-      trackPerformance('processSingleRow', startTime);
       return targetRow;
     } else {
       mergedSheet.appendRow(standardRow);
       console.log(`✅ Efficiently added new record ${recordId} to ASSESSMENT sheet.`);
-      trackPerformance('processSingleRow', startTime);
       return mergedSheet.getLastRow();
     }
   } catch (error) {
     console.error('Error in processSingleRow:', error.toString());
-    trackPerformance('processSingleRow (with error)', startTime);
     return null;
   }
 }
@@ -452,7 +396,7 @@ function createMergedSheet(spreadsheet) {
       'coaching_grade', 'coaching_comments', 'connection_grade', 'connection_comments', 'performance_grade', 'performance_comments',
       'final_outcome', 'strengths', 'development_plan', 'var1', 'var1_comments', 'var2', 'var2_comments', 'var3', 'var3_comments',
       'var4', 'var4_comments', 'var5', 'var5_comments', 'var6', 'var6_comments', 'var7', 'var7_comments', 'var8', 'var8_comments',
-      'var9', 'var9_comments', 'var10', 'var10_comments', 'source_sheet', 'created_date', 'last_updated', 'valid', 'rejects'
+      'var9', 'var9_comments', 'var10', 'var10_comments', 'email_address', 'rank', 'source_sheet', 'created_date', 'last_updated'
     ];
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     const headerRange = sheet.getRange(1, 1, 1, headers.length);
@@ -469,9 +413,11 @@ function createMergedSheet(spreadsheet) {
 
 function mapRowToStandardFormat(row, headers, programName) {
   try {
+    // First, normalize all headers and create rowData
     const rowData = {};
     headers.forEach((header, i) => {
-      rowData[normalizeHeader(header)] = row[i];
+      const normalizedHeader = header ? (HEADER_MAP[String(header).trim()] || String(header).trim()) : '';
+      rowData[normalizedHeader] = row[i];
     });
 
     const get = (key, defaultValue = '') => rowData[key] || defaultValue;
@@ -487,251 +433,79 @@ function mapRowToStandardFormat(row, headers, programName) {
 
     const submissionId = `${programName.substring(0, 4).toUpperCase()}_${get('Instructor ID')}_${responseId}`;
 
-    const standardRow = new Array(47).fill('');
+    // Create mapped data object by ASSESSMENT header names
+    const mappedData = {
+      'submission_id': submissionId,
+      'timestamp': timestamp,
+      'program_name': programName,
+      'assessment_type': assessmentType,
+      'instructor_id': get('Instructor ID'),
+      'instructor_name': get('Instructor Name'),
+      'trainer_name': get('Trainer/Assessor Name'),
+      'release_number': get('Release number'),
+      'tracks_reviewed': get('Track(s)'),
+      'choreography_grade': get('Choreography Grade'),
+      'choreography_comments': get('Choreography Comments'),
+      'technique_grade': get('Technique Grade'),
+      'technique_comments': get('Technique Comments'),
+      'coaching_grade': get('Coaching Grade'),
+      'coaching_comments': get('Coaching Comments'),
+      'connection_grade': get('Connection Grade'),
+      'connection_comments': get('Connection Comments'),
+      'performance_grade': get('Performance Grade'),
+      'performance_comments': get('Performance Comments'),
+      'final_outcome': get('Outcome'),
+      'strengths': get('Strength(s)'),
+      'development_plan': get('Development Plan'),
+      'email_address': get('Email Address'),
+      'rank': get('Rank') || '', // Hebrew ranking question
+      'source_sheet': programName,
+      'created_date': new Date(),
+      'last_updated': new Date()
+    };
 
-    standardRow[0] = submissionId;
-    standardRow[1] = timestamp;
-    standardRow[2] = programName;
-    standardRow[3] = assessmentType;
-    standardRow[4] = get('Instructor ID');
-    standardRow[5] = get('Instructor Name');
-    standardRow[6] = get('Trainer/Assessor Name');
-    standardRow[7] = get('Release number');
-    standardRow[8] = get('Track(s)');
-    standardRow[9] = get('Choreography Grade');
-    standardRow[10] = get('Choreography Comments');
-    standardRow[11] = get('Technique Grade');
-    standardRow[12] = get('Technique Comments');
-    standardRow[13] = get('Coaching Grade');
-    standardRow[14] = get('Coaching Comments');
-    standardRow[15] = get('Connection Grade');
-    standardRow[16] = get('Connection Comments');
-    standardRow[17] = get('Performance Grade');
-    standardRow[18] = get('Performance Comments');
-    standardRow[19] = get('Outcome');
-    standardRow[20] = get('Strength(s)');
-    standardRow[21] = get('Development Plan');
-
+    // Map program variations by header name
     const programVariations = (PROGRAM_CONFIG[programName] || PROGRAM_CONFIG['DEFAULT']).variations;
-    programVariations.forEach((variation, i) => {
-      if (i < 10) {
-        standardRow[22 + (i * 2)] = convertTechniqueValue(get(variation.valueKey));
-        standardRow[23 + (i * 2)] = get(variation.commentKey);
+    
+    // Map variations (var1-var10)
+    for (let i = 0; i < 10; i++) {
+      const varKey = `var${i + 1}`;
+      const varCommentKey = `var${i + 1}_comments`;
+      
+      if (i < programVariations.length) {
+        const variation = programVariations[i];
+        mappedData[varKey] = convertTechniqueValue(get(variation.valueKey));
+        mappedData[varCommentKey] = get(variation.commentKey);
+      } else {
+        mappedData[varKey] = '';
+        mappedData[varCommentKey] = '';
       }
-    });
+    }
 
-    standardRow[42] = programName;
-    standardRow[43] = new Date();
-    standardRow[44] = new Date();
+    // Convert to array in ASSESSMENT header order
+    const assessmentHeaders = [
+      'submission_id', 'timestamp', 'program_name', 'assessment_type', 'instructor_id', 'instructor_name', 'trainer_name',
+      'release_number', 'tracks_reviewed', 'choreography_grade', 'choreography_comments', 'technique_grade', 'technique_comments',
+      'coaching_grade', 'coaching_comments', 'connection_grade', 'connection_comments', 'performance_grade', 'performance_comments',
+      'final_outcome', 'strengths', 'development_plan', 'var1', 'var1_comments', 'var2', 'var2_comments', 'var3', 'var3_comments',
+      'var4', 'var4_comments', 'var5', 'var5_comments', 'var6', 'var6_comments', 'var7', 'var7_comments', 'var8', 'var8_comments',
+      'var9', 'var9_comments', 'var10', 'var10_comments', 'email_address', 'rank', 'source_sheet', 'created_date', 'last_updated'
+    ];
 
-    return standardRow;
+    return assessmentHeaders.map(header => mappedData[header] || '');
+
   } catch (error) {
     console.error('Error in mapRowToStandardFormat:', error.toString());
     return null;
   }
 }
 
-function normalizeHeader(header) {
-  if (!header) return '';
-  const trimmedHeader = String(header).trim();
-  return HEADER_MAP[trimmedHeader] || trimmedHeader;
-}
 
-
-// ====================================================================
-// SECTION 5: VALIDATION SYSTEM
-// ====================================================================
-
-function validateAllAssessmentRows() {
-  const startTime = Date.now();
-  try {
-    console.log('🔍 Starting comprehensive validation...');
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('ASSESSMENT');
-    if (!sheet || sheet.getLastRow() < 2) {
-      console.log('No data to validate in ASSESSMENT sheet.');
-      return;
-    }
-
-    const dataRange = sheet.getRange(2, 1, sheet.getLastRow() - 1, 47);
-    const data = dataRange.getValues();
-
-    const results = data.map((row, index) => {
-      const validation = validateSingleRow(row);
-      if (!validation.isValid) {
-        console.log(`Row ${index + 2}: ❌ ${validation.faults}`);
-      }
-      return validation;
-    });
-
-    if (results.length > 0) {
-      const validResults = results.map(r => [r.isValid]);
-      const rejectResults = results.map(r => [r.faults || '']);
-      sheet.getRange(2, 46, results.length, 1).setValues(validResults);
-      sheet.getRange(2, 47, results.length, 1).setValues(rejectResults);
-    }
-
-    const validCount = results.filter(r => r.isValid).length;
-    console.log(`✅ Validation completed: ${validCount} valid, ${results.length - validCount} invalid records.`);
-    trackPerformance('validateAllAssessmentRows', startTime);
-  } catch (error) {
-    console.error('Error in validateAllAssessmentRows:', error.toString());
-    trackPerformance('validateAllAssessmentRows (with error)', startTime);
-  }
-}
-
-function validateSingleRow(rowData) {
-  try {
-    const faults = [];
-    const assessment = extractAssessmentData(rowData);
-
-    if (!assessment.type || (assessment.type !== 'Initial Training' && assessment.type !== 'Certification')) {
-      faults.push('Invalid Assessment Type - must be Initial Training or Certification');
-      return { isValid: false, faults: faults.join('; ') };
-    }
-
-    validateComments(assessment, faults);
-
-    if (assessment.type === 'Initial Training') {
-      validateIT(assessment, faults);
-    } else {
-      validateCertification(assessment, faults);
-    }
-
-    return { isValid: faults.length === 0, faults: faults.length > 0 ? faults.join('; ') : '' };
-  } catch (error) {
-    console.error('Error in validateSingleRow:', error.toString());
-    return { isValid: false, faults: 'Validation error: ' + error.toString() };
-  }
-}
-
-function extractAssessmentData(row) {
-  return {
-    type: row[3],
-    outcome: row[19],
-    grades: {
-      choreography: parseGrade(row[9]),
-      technique: parseGrade(row[11]),
-      coaching: parseGrade(row[13]),
-      connection: parseGrade(row[15]),
-      performance: parseGrade(row[17])
-    },
-    comments: {
-      choreography: row[10] || '',
-      technique: row[12] || '',
-      coaching: row[14] || '',
-      connection: row[16] || '',
-      performance: row[18] || ''
-    },
-    techniques: extractTechniques(row)
-  };
-}
-
-function extractTechniques(row) {
-  const techniques = [];
-  for (let i = 0; i < 10; i++) {
-    const techniqueValue = row[22 + (i * 2)];
-    if (techniqueValue === true || techniqueValue === false) {
-      techniques.push(techniqueValue);
-    }
-  }
-  return techniques;
-}
 
 function convertTechniqueValue(value) {
-  if (typeof value === 'boolean') return value;
-  if (value === null || value === undefined) return null;
-  const valueStr = String(value).trim().toLowerCase();
-  if (valueStr === '') return null;
-  return valueStr.includes('position') || valueStr.includes('execution') || valueStr.includes('✓') || valueStr.includes('√');
-}
-
-function validateComments(assessment, faults) {
-  const { grades, comments, type } = assessment;
-
-  Object.keys(grades).forEach(key => {
-    if (type === 'Initial Training' && (key === 'connection' || key === 'performance')) {
-      return;
-    }
-    if (grades[key] === 'N/A' && (!comments[key] || comments[key].trim() === '')) {
-      faults.push(`${key.charAt(0).toUpperCase() + key.slice(1)} N/A requires explanation in comments`);
-    }
-  });
-}
-
-function validateIT(assessment, faults) {
-  const { grades, outcome, techniques } = assessment;
-  if (grades.choreography !== 1) faults.push('IT: Choreography must be Grade 1');
-  if (grades.technique !== 1) faults.push('IT: Technique must be Grade 1');
-  if (grades.coaching !== 1) faults.push('IT: Coaching must be Grade 1');
-  if (grades.connection !== 'N/A' && grades.connection !== 1) faults.push('IT: Connection must be Grade 1 or N/A');
-  if (grades.performance !== 'N/A' && grades.performance !== 1) faults.push('IT: Performance must be Grade 1 or N/A');
-
-  const expectedOutcome = calculateITOutcome(grades, techniques);
-  if (outcome !== expectedOutcome) faults.push(`IT: Expected outcome '${expectedOutcome}' but got '${outcome}'`);
-
-  const techniquePercent = calculateTechniquePercentage(techniques);
-  if (grades.technique === 1 && techniquePercent < 50) faults.push(`IT: Grade 1 requires minimum 50% techniques, got ${techniquePercent}%`);
-}
-
-function validateCertification(assessment, faults) {
-  const { grades, outcome, techniques } = assessment;
-  const numericGrades = Object.values(grades).filter(g => typeof g === 'number');
-  if (numericGrades.length < 5) {
-    faults.push('Cert: All 5 Key Elements must have a numeric grade (1-3)');
-    return;
-  }
-
-  numericGrades.forEach(grade => {
-    if (grade < 1 || grade > 3) faults.push('Cert: All grades must be between 1 and 3');
-  });
-
-  const expectedLevel = calculateCertificationLevel(grades);
-  const expectedOutcome = (expectedLevel === 'Send New Video') ? 'Send New Video' : `Level ${expectedLevel} Certification`;
-  if (outcome !== expectedOutcome) faults.push(`Cert: Expected outcome '${expectedOutcome}' but got '${outcome}'`);
-
-  const techniquePercent = calculateTechniquePercentage(techniques);
-  if (grades.technique >= 1 && techniquePercent < 70) faults.push(`Cert: Grade 1+ requires minimum 70% techniques, got ${techniquePercent}%`);
-  if (grades.technique >= 2 && techniquePercent < 80) faults.push(`Cert: Grade 2+ requires minimum 80% techniques, got ${techniquePercent}%`);
-  if (grades.technique >= 3 && techniquePercent < 100) faults.push(`Cert: Grade 3 requires 100% techniques, got ${techniquePercent}%`);
-}
-
-function calculateITOutcome(grades, techniques) {
-  const hasAllRequired = grades.choreography === 1 && grades.technique === 1 && grades.coaching === 1;
-  const hasSufficientTechniques = calculateTechniquePercentage(techniques) >= 50;
-  return (hasAllRequired && hasSufficientTechniques) ? 'Pass' : 'Pass Pending';
-}
-
-function calculateCertificationLevel(grades) {
-  const { choreography, technique, coaching, connection, performance } = grades;
-  if (choreography < 1 || technique < 1 || coaching < 1 || connection < 1 || performance < 1) return 'Send New Video';
-
-  const allGrades = [choreography, technique, coaching, connection, performance];
-  const grade2Count = allGrades.filter(g => g === 2).length;
-  const grade3Count = allGrades.filter(g => g === 3).length;
-
-  if (grade3Count >= 3) return Math.min(6 + (grade3Count - 3), 10);
-  if (choreography === 2 && grade3Count >= 2) return 5;
-  if (choreography === 2 && (grade2Count + grade3Count >= 3)) return 4;
-  if (choreography === 2 && (grade2Count + grade3Count >= 2)) return 3;
-  if (choreography === 2 && technique === 1 && coaching === 1) return 2;
-  if (allGrades.every(g => g === 1)) return 1;
-
-  return 'Send New Video';
-}
-
-function calculateTechniquePercentage(techniques) {
-  const totalTechniques = techniques.length;
-  if (totalTechniques === 0) return 100;
-  const passedTechniques = techniques.filter(tech => tech === true).length;
-  return Math.round((passedTechniques / totalTechniques) * 100);
-}
-
-function parseGrade(grade) {
-  if (grade === null || grade === undefined) return null;
-  const gradeStr = String(grade).trim();
-  if (gradeStr.toUpperCase() === 'N/A' || gradeStr === '') return 'N/A';
-  const num = parseInt(gradeStr, 10);
-  return isNaN(num) ? null : num;
+  if (!value) return null;
+  const str = String(value).toLowerCase();
+  return str.includes('position') || str.includes('execution') || str.includes('✓') || str.includes('√');
 }
 
 
@@ -739,8 +513,7 @@ function parseGrade(grade) {
 // SECTION 6: PDF SUMMARY GENERATION & SENDING
 // ====================================================================
 
-function sendPdfSummaryToManager(e, formTitle, isUpdate, rejectsString = '') {
-  const startTime = Date.now();
+function sendPdfSummaryToManager(e, formTitle, isUpdate) {
   try {
     if (!e || !e.namedValues) {
       console.error('No event data provided for PDF generation.');
@@ -856,19 +629,6 @@ function sendPdfSummaryToManager(e, formTitle, isUpdate, rejectsString = '') {
 
     const outcome = getValue('Outcome');
     const encouragingMessage = getEncouragingMessage(outcome);
-    
-    let validationHtml = '';
-    if (rejectsString && rejectsString.trim() !== '') {
-      const rejectList = rejectsString.split(';').map(r => r.trim()).filter(Boolean);
-      if (rejectList.length > 0) {
-        validationHtml += '<div class="validation-box">';
-        validationHtml += '<strong>⚠️ הערות ולידציה אוטומטיות:</strong><ul>';
-        rejectList.forEach(reject => {
-          validationHtml += `<li>${reject}</li>`;
-        });
-        validationHtml += '</ul></div>';
-      }
-    }
 
     const body = `
       <!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8">
@@ -884,8 +644,6 @@ function sendPdfSummaryToManager(e, formTitle, isUpdate, rejectsString = '') {
         .info-card{flex:1;min-width:200px;background-color:#f8f9fa;padding:15px;border-radius:8px;border-right:4px solid #FF6B35}
         .info-card strong{color:#002346}
         .message-box{background-color:#e8f4fd;padding:20px;border-radius:8px;margin:20px 0;border-right:4px solid #007bff}
-        .validation-box{background-color:#fffbe6;padding:15px;border-radius:8px;margin:20px 0;border-right:4px solid #ffc107;text-align:right;}
-        .validation-box ul{margin:10px 0 0 0;padding-right:20px;}
         .footer{background-color:#f8f9fa;padding:20px;text-align:center;color:#666;font-size:14px}
         .footer .quote{font-style:italic;margin-top:10px;color:#002346}
       </style></head><body>
@@ -903,8 +661,6 @@ function sendPdfSummaryToManager(e, formTitle, isUpdate, rejectsString = '') {
             <div class="info-card"><strong>📅 תאריך:</strong> ${submissionDate}</div>
             <div class="info-card"><strong>🎯 תוצאה:</strong> ${outcome}</div>
           </div>
-          
-          ${validationHtml}
 
           <div class="message-box">
             <strong>💡 ${encouragingMessage.title}</strong><br>
@@ -930,10 +686,8 @@ function sendPdfSummaryToManager(e, formTitle, isUpdate, rejectsString = '') {
     });
 
     console.log(`✅ PDF summary for ${instructorName} (${isUpdate ? 'update' : 'new'}) sent successfully to ${HEAD_TRAINER_EMAIL}.`);
-    trackPerformance('sendPdfSummaryToManager', startTime);
   } catch (error) {
     console.error('Error in sendPdfSummaryToManager:', error.toString());
-    trackPerformance('sendPdfSummaryToManager (with error)', startTime);
     throw error;
   }
 }
